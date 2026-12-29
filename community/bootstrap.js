@@ -1,7 +1,7 @@
 (()=>{
   'use strict';
   const $=selector=>document.querySelector(selector),esc=RoomApp.esc;
-  let currentSpace=null,currentInvite=null;
+  let currentSpace=null,currentInvite=null,hasSession=false;
   const date=value=>value?new Intl.DateTimeFormat('zh-TW',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Taipei'}).format(new Date(typeof value==='number'?value*1000:value)):'尚未成功同步';
   const stateLabel={unauthorized:'尚未授權',connected:'已授權',reauthorize:'需要重新授權',success:'同步成功',ready:'同步成功',error:'同步失敗',failed:'同步失敗',pending:'等待同步',missing:'此範圍尚未同步',skipped:'尚未授權',running:'同步中',syncing:'同步中',sharing_disabled:'尚未同意分享'};
   const showError=message=>{for(const selector of ['#community-error','#login-error','#create-error']){$(selector).textContent=message||'';$(selector).hidden=!message;}if(message)RoomApp.notify(message);};
@@ -20,6 +20,7 @@
       authorizationNeeded(state){setCalendar(state);RoomApp.view('import');$('#calendar-authorize').focus({preventScroll:false});RoomApp.notify(state==='reauthorize'?'請先重新授權自己的日曆，再回到時間表同步。':'請先授權自己的日曆，再回到時間表同步。');},
       clear(){for(const id of ['detail-dialog','create-dialog'])if($('#'+id)?.open)$('#'+id).close();$('#detail').replaceChildren();$('#person-name').textContent='';try{$('#person-popover').hidePopover();}catch{}},
       session(data){
+        hasSession=!!data;
         $('#login-gate').hidden=!!data;
         $('#community-main').hidden=!data;
         $('#account-controls').hidden=!data;
@@ -76,6 +77,17 @@
     },
   });
   window.GoogleSync={sync:()=>client.readFeed().catch(error=>showError(error.message))};
+  // Logged-out navigation must explain how to proceed instead of switching hidden views.
+  document.querySelectorAll('.nav-item[data-view]').forEach(button=>{
+    button.addEventListener('click',event=>{
+      if(hasSession)return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const destination=button.dataset.view==='import'?'設定':'時間表';
+      showError('請先使用 Google 登入，再查看'+destination+'。');
+      $('#google-login').focus();
+    },true);
+  });
   $('#google-login').onclick=()=>client.login();
   $('#sign-out').onclick=act(()=>client.logout());
   $('#space-picker').onchange=act(event=>client.selectSpace(event.target.value));

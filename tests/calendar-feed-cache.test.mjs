@@ -169,7 +169,8 @@ test('source withdrawal, success timestamps, sync errors, grant changes and room
   const f=await workerFixture();await f.get();
   const changed=async mutation=>{mutation();const response=await f.get();assert.equal(response.status,200);assert.equal(response.headers.get('X-Roomly-Cache'),'MISS');return response.json();};
   let feed=await changed(()=>f.sqlite.exec("UPDATE members SET status='rejected' WHERE sub='member'"));assert.deepEqual(feed.sources.map(source=>source.email),[admin]);
-  feed=await changed(()=>f.sqlite.prepare("UPDATE calendar_snapshots SET synced_at=synced_at+1 WHERE member_sub='admin'").run());assert.equal(feed.sources[0].syncedAt,seconds()+1);
+  const previousSyncedAt=feed.sources[0].syncedAt;
+  feed=await changed(()=>f.sqlite.prepare("UPDATE calendar_snapshots SET synced_at=synced_at+1 WHERE member_sub='admin'").run());assert.equal(feed.sources[0].syncedAt,previousSyncedAt+1);
   feed=await changed(()=>f.sqlite.exec("UPDATE calendar_snapshots SET error_code='SYNC_FAILED' WHERE member_sub='admin'"));assert.equal(feed.sources[0].state,'error');
   feed=await changed(()=>f.sqlite.exec("UPDATE calendar_connections SET status='reauthorize' WHERE member_sub='admin'"));assert.equal(feed.sources[0].state,'reauthorize');assert.deepEqual(feed.sources[0].events,[]);
   feed=await changed(()=>f.sqlite.exec("UPDATE room_settings SET location='Changed room',revision=revision+1 WHERE id=1"));assert.equal(feed.location,'Changed room');assert.deepEqual(feed.sources[0].events,[]);

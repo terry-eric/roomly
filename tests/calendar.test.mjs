@@ -237,24 +237,31 @@ const calendarId=url=>decodeURIComponent(url.pathname.split('/')[4]);
 const recurringMeeting=day=>({...meeting,id:'series_'+day.replaceAll('-',''),iCalUID:'company-weekly',summary:'例行週會',start:{dateTime:day+'T14:00:00+08:00'},end:{dateTime:day+'T16:00:00+08:00'},recurringEventId:'company_series',originalStartTime:{dateTime:day+'T14:00:00+08:00'}});
 
 test('shared company calendars bring in weekly meetings, pagination and distinct occurrences without persisting the calendar list',async()=>{
+  // Keep both occurrences inside the production ±8-week query window on every run.
+  const dayOffset=days=>new Date(Date.parse(week+'T00:00:00Z')+days*86400000).toISOString().slice(0,10);
+  const firstDay=dayOffset(3),secondDay=dayOffset(10),boardSunday=dayOffset(-1);
+  const expectedTimeMin=week+'T00:00:00+08:00';
+  const expectedTimeMax=new Date(Date.parse(expectedTimeMin)+7*86400000).toISOString();
   const {f,owner}=await team();await f.connect('admin');f.sqlite.exec('UPDATE calendar_connections SET shared_calendars=1');let cancelled=false;
   const google=(url,options)=>{
     if(url.hostname==='oauth2.googleapis.com')return json({access_token:'fixture-access',scope:listScope+' https://www.googleapis.com/auth/calendar.events.readonly'});
     if(url.pathname.endsWith('/calendarList'))return url.searchParams.has('pageToken')?json({items:[{id:companyCalendar,accessRole:'reader'},{id:'hidden-calendar',hidden:true,accessRole:'owner'},{id:'deleted-calendar',deleted:true,accessRole:'owner'},{id:'busy-only',accessRole:'freeBusyReader'}]}):json({items:[{id:'admin@gmail.com',primary:true,accessRole:'owner'}],nextPageToken:'list-page-2'});
     if(calendarId(url)==='primary')return json({accessRole:'owner',items:[]});
-    assert.equal(calendarId(url),companyCalendar);const day=url.searchParams.get('timeMin').startsWith('2026-10-05')?'2026-10-08':'2026-10-15';
+    assert.equal(calendarId(url),companyCalendar);const day=url.searchParams.get('timeMin').startsWith(week)?firstDay:secondDay;
     return url.searchParams.has('pageToken')?json({accessRole:'reader',items:[{...meeting,location:'私人地點',description:'PRIVATE_NOTES'}]}):json({accessRole:'reader',items:[{...recurringMeeting(day),...(cancelled?{status:'cancelled'}:{})}],nextPageToken:'events-page-2'});
   };
   await mocked(google,async calls=>{
-    const first=await (await f.get('calendar/feed?day=2026-10-08',owner)).json(),source=first.sources.find(s=>s.email===admin);
-    assert.equal(source.state,'ready');assert.equal(source.sharedCalendars,true);assert.equal(source.calendarCount,2);assert.equal(source.events.length,1);assert.equal(source.events[0].start.dateTime,'2026-10-08T14:00:00+08:00');assert.match(source.events[0].calendarKey,/^[a-f0-9]{64}$/);
-    for(const c of calls.filter(c=>new URL(c.url).pathname.endsWith('/events'))){const u=new URL(c.url);assert.equal(u.searchParams.get('singleEvents'),'true');assert.equal(u.searchParams.get('timeZone'),'Asia/Taipei');assert.equal(u.searchParams.get('timeMin'),'2026-10-05T00:00:00+08:00');assert.equal(u.searchParams.get('timeMax'),'2026-10-11T16:00:00.000Z');}
+    const firstResponse=await f.get('calendar/feed?day='+firstDay,owner);assert.equal(firstResponse.status,200);
+    const first=await firstResponse.json(),source=first.sources.find(s=>s.email===admin);
+    assert.equal(source.state,'ready');assert.equal(source.sharedCalendars,true);assert.equal(source.calendarCount,2);assert.equal(source.events.length,1);assert.equal(source.events[0].start.dateTime,firstDay+'T14:00:00+08:00');assert.match(source.events[0].calendarKey,/^[a-f0-9]{64}$/);
+    for(const c of calls.filter(c=>new URL(c.url).pathname.endsWith('/events'))){const u=new URL(c.url);assert.equal(u.searchParams.get('singleEvents'),'true');assert.equal(u.searchParams.get('timeZone'),'Asia/Taipei');assert.equal(u.searchParams.get('timeMin'),expectedTimeMin);assert.equal(u.searchParams.get('timeMax'),expectedTimeMax);}
     assert.ok(calls.some(c=>c.url.includes(encodeURIComponent(companyCalendar))));assert.equal(calls.filter(c=>new URL(c.url).pathname.endsWith('/calendarList')).length,2);
-    const second=await (await f.get('calendar/feed?day=2026-10-15',owner)).json(),events=[...source.events,...second.sources.find(s=>s.email===admin).events];
-    const merged=Core.mergeGoogle([{calendar:{id:admin,name:admin,kind:'person'},events}],{room:{id:'forest',name:'主會議室'}});assert.equal(merged.length,2);assert.deepEqual(merged.map(e=>Core.date(e.startISO)).sort(),['2026-10-08','2026-10-15']);
-    assert.ok(Core.overlapsDays(Date.parse(merged[0].startISO),Date.parse(merged[0].endISO),Core.boardDays('2026-10-04')));
-    const stored=f.sqlite.prepare('SELECT data FROM calendar_snapshots WHERE week_start=?').get('2026-10-05').data;for(const forbidden of [companyCalendar,'hidden-calendar','PRIVATE_NOTES','私人地點'])assert.ok(!stored.includes(forbidden));
-    cancelled=true;f.sqlite.exec('UPDATE calendar_snapshots SET retry_at=0');const refreshed=await (await f.get('calendar/feed?day=2026-10-08',owner)).json();assert.deepEqual(refreshed.sources.find(s=>s.email===admin).events,[]);
+    const secondResponse=await f.get('calendar/feed?day='+secondDay,owner);assert.equal(secondResponse.status,200);
+    const second=await secondResponse.json(),events=[...source.events,...second.sources.find(s=>s.email===admin).events];
+    const merged=Core.mergeGoogle([{calendar:{id:admin,name:admin,kind:'person'},events}],{room:{id:'forest',name:'主會議室'}});assert.equal(merged.length,2);assert.deepEqual(merged.map(e=>Core.date(e.startISO)).sort(),[firstDay,secondDay]);
+    assert.ok(Core.overlapsDays(Date.parse(merged[0].startISO),Date.parse(merged[0].endISO),Core.boardDays(boardSunday)));
+    const stored=f.sqlite.prepare('SELECT data FROM calendar_snapshots WHERE week_start=?').get(week).data;for(const forbidden of [companyCalendar,'hidden-calendar','PRIVATE_NOTES','私人地點'])assert.ok(!stored.includes(forbidden));
+    cancelled=true;f.sqlite.exec('UPDATE calendar_snapshots SET retry_at=0');const refreshResponse=await f.get('calendar/feed?day='+firstDay,owner);assert.equal(refreshResponse.status,200);const refreshed=await refreshResponse.json();assert.deepEqual(refreshed.sources.find(s=>s.email===admin).events,[]);
   });
 });
 
